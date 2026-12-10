@@ -31,6 +31,7 @@ import type {
   PlayerNudgeEvent,
   RoomSummary,
   ServerWsMessage,
+  SquidGameConfig,
 } from "./shared/types";
 import type { BotChatConfigRequest } from "./components/TableChatPanel";
 import { type ChipActionKind, soundFx } from "./utils/soundFx";
@@ -319,16 +320,16 @@ export default function App() {
         teardownZombieSocket(ws, "Heartbeat pong timeout");
         return;
       }
-      try {
-        ws.send(JSON.stringify({ type: "ping" } satisfies ClientWsMessage));
-      } catch {
-        teardownZombieSocket(ws, "Heartbeat ping send failed");
-        return;
-      }
       pongTimeoutTimer = window.setTimeout(() => {
         pongTimeoutTimer = null;
         teardownZombieSocket(ws, "Heartbeat pong timeout");
       }, PONG_TIMEOUT_MS);
+      try {
+        ws.send(JSON.stringify({ type: "ping" } satisfies ClientWsMessage));
+      } catch {
+        clearPongTimeout();
+        teardownZombieSocket(ws, "Heartbeat ping send failed");
+      }
     };
 
     const connect = () => {
@@ -851,6 +852,7 @@ export default function App() {
       startingChips: number;
       turnTimeoutSec: number;
       allowRebuy?: boolean;
+      squidConfig?: Partial<SquidGameConfig>;
     }): Promise<RoomSummary | null> => {
       try {
         const res = await fetch(getApiUrl("/api/rooms"), {
@@ -1241,6 +1243,9 @@ export default function App() {
               sendWs({ type: "nudge_player", targetPlayerId })
             }
             onAddBot={() => sendWs({ type: "add_bot" })}
+            onFillBots={(targetCount) =>
+              sendWs({ type: "fill_bots", targetCount })
+            }
             onRemoveBot={(botId) => sendWs({ type: "remove_bot", botId })}
             onRebuy={() => sendWs({ type: "rebuy" })}
             onUpdateBlindSettings={(params) =>
@@ -1249,6 +1254,13 @@ export default function App() {
                 smallBlind: params.smallBlind,
                 bigBlind: params.bigBlind,
                 manualBlindTarget: params.manualBlindTarget,
+              })
+            }
+            onUpdateSquidSettings={(config, resetCurrentRound) =>
+              sendWs({
+                type: "update_squid_settings",
+                config,
+                resetCurrentRound,
               })
             }
             onAction={handleAction}
