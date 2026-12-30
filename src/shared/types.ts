@@ -397,6 +397,11 @@ export interface TableState {
   allInRunout: boolean;
   nextHandAt: number | null;
   autoNextHandEnabled: boolean;
+  autoBlindUpEnabled: boolean;
+  autoBlindUpIntervalSec: number;
+  blindLevel: number;
+  blindUpDeadline: number | null;
+  pausedBlindUpRemainingMs: number | null;
   isPaused: boolean;
   pausedTurnRemainingMs: number | null;
   pausedNextHandRemainingMs: number | null;
@@ -463,6 +468,11 @@ export interface ClientTableView {
   previewNextBlinds: NextBlindPreview;
   currentTurnPlayerId: string | null;
   turnTimeoutSec: number;
+  autoBlindUpEnabled?: boolean;
+  autoBlindUpIntervalSec?: number;
+  blindLevel?: number;
+  blindUpDeadline?: number | null;
+  pausedBlindUpRemainingMs?: number | null;
   turnDeadline: number | null;
   allInRunout: boolean;
   nextHandAt: number | null;
@@ -515,6 +525,8 @@ export interface RoomSummary {
   turnTimeoutSec: number;
   allowRebuy: boolean;
   botAutoReveal?: boolean;
+  autoBlindUpEnabled?: boolean;
+  autoBlindUpIntervalSec?: number;
   createdAt: number;
 }
 
@@ -573,6 +585,8 @@ export type ClientWsMessage =
       turnTimeoutSec?: number;
       allowRebuy?: boolean;
       botAutoReveal?: boolean;
+      autoBlindUpEnabled?: boolean;
+      blindUpIntervalSec?: number;
     }
   | { type: 'delete_room'; roomId: string }
   | { type: 'leave_room' }
