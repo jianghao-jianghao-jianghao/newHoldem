@@ -9,6 +9,7 @@ import {
   analyzeBoardTexture,
   computeGeometricBetFraction,
   getGtoPreflopMix,
+  normalizeToGtoPosition,
   toCanonicalHandKey,
   type GtoPosition,
 } from './gtoRanges';
@@ -732,22 +733,15 @@ export function chooseBotAction(
     ? profiler.buildExploitPlan(primaryOpponentId)
     : NEUTRAL_EXPLOIT_PLAN;
   const r = rng();
-  const activeOpponents = Math.max(
-    1,
-    state.players.filter((p) => p.inHand && !p.folded && p.id !== bot.id).length
-  );
+  const opponents = state.players.filter(p => p.inHand && !p.folded && p.id !== bot.id);
+  const activeOpponents = Math.max(1, opponents.length);
   const inHandCount = state.players.filter((p) => p.inHand).length;
   const isHeadsUp = inHandCount <= 2;
   const position = resolveGtoPosition(state, bot.seatIndex);
 
   const effectiveStack = Math.min(
     bot.chips + bot.currentBet,
-    Math.max(
-      state.bigBlind,
-      ...state.players
-        .filter((p) => p.inHand && !p.folded && p.id !== bot.id)
-        .map((p) => p.chips + p.currentBet)
-    )
+    Math.max(state.bigBlind, ...opponents.map(p => p.chips + p.currentBet))
   );
   const effectiveStackBB = effectiveStack / Math.max(1, state.bigBlind);
 
@@ -774,8 +768,9 @@ export function chooseBotAction(
 
   // --- PHASE 1: PREFLOP GTO MATRIX ENGINE ---
   if (state.phase === 'preflop' || state.communityCards.length === 0) {
-    const { callersCount, deadLimpersCount, preflopRaisesCount } =
+    const { callersCount, deadLimpersCount, preflopRaisesCount, openerId } =
       countPreflopCallersAndLimpers(state, bot.id);
+    const opener = openerId ? resolveSeatPositions(state).get(openerId) : undefined;
     const facingRaises = state.currentBet <= state.bigBlind ? 0 : Math.max(1, preflopRaisesCount);
     const facingBetBB = state.currentBet / Math.max(1, state.bigBlind);
 
@@ -783,6 +778,7 @@ export function chooseBotAction(
       (a) => a.street === 'preflop' && a.playerId === botId && a.actionType !== 'blind'
     );
     const gtoMix = getGtoPreflopMix({
+      openerPosition: opener ? normalizeToGtoPosition(opener) : undefined,
       coldFacingThreeBet,
       activeOpponents,
       potOddsPct: Number((100 * callAmt / (contestablePot + callAmt)).toFixed(1)),
@@ -979,16 +975,16 @@ export function chooseBotAction(
     posRatio < computePositionRatio(state, pfa.seatIndex);
   const checkedBeforeBet = bot.currentBet === 0 && state.currentHandActions.some(a =>
     a.street === state.phase && a.playerId === botId && a.actionType === 'check');
+  const startingChips = new Map(opponents.map(p => [p.id, p.chips + p.totalContributed]));
+  const depth = Math.min(bot.chips + bot.totalContributed, Math.max(...startingChips.values()));
   const strategy = postflopStrategy({
     tilt,
     holeCards: bot.holeCards, board, pot: contestablePot, toCall: callAmt,
     raises: streetRaises, heroIsPfa: isPfa, stackBehind: effectiveStack - bot.currentBet,
     canRaise: available.canRaise, checkedBeforeBet, activeOpponents, inPosition, isDonkSpot,
     bigBlind: state.bigBlind,
-    ...opponentLines(resolveSeatPositions(state), botId, state.currentHandActions, state.phase, state.bigBlind,
-      Math.min(bot.chips + bot.totalContributed, Math.max(...state.players
-        .filter(p => p.inHand && !p.folded && p.id !== botId)
-        .map(p => p.chips + p.totalContributed))) / state.bigBlind),
+    ...opponentLines(resolveSeatPositions(state), botId, state.currentHandActions, state.phase,
+      state.bigBlind, depth / state.bigBlind, startingChips),
     priorBarrels: priorBarrels(state.currentPotTimeline, state.phase, bettor),
   });
   onStrategy?.(strategy);

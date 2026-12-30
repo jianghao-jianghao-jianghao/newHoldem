@@ -3,7 +3,7 @@ import { evaluateBestHand } from '../src/shared/handEvaluator';
 import type { Card, DecisionContext, DecisionVerdict, Suit } from '../src/shared/types';
 import { verdictForActionEv, type GtoActionKey, type RangeMatrixMix } from '../src/shared/gtoWorkbench';
 import { canonicalizeSuitIsomorphism } from './gtoIsomorphism';
-import { analyzeBoardTexture, encodeCardInt, estimatePostflopEquity, evaluateBlockers, evaluateCardsFast } from './gtoRanges';
+import { analyzeBoardTexture, encodeCardInt, estimatePostflopEquity, evaluateBlockers, evaluateCardsFast, weightedThreeWaySamples } from './gtoRanges';
 
 function createDeterministicRng(seed: number): () => number {
   let a = seed | 0;
@@ -210,10 +210,12 @@ export function postflopStrategy(spot: PostflopSpot) {
   const cfr = !checkToRaiser && !multiway && canRaise && raises <= 1 && guarantee !== 'split'
     ? (river ? solveRiver : flop ? solveFlop : solveTurn)({ ...spot, board: iso.canonicalBoard, holeCards: iso.canonicalHoleCards,
         bigBlind: spot.bigBlind ?? 1, tightness }) : undefined;
+  const equitySamples = !cfr && guarantee !== 'split' && (multiway || flop)
+    ? weightedThreeWaySamples(opponents, spot.opponentLines) ?? 220 : undefined;
   const equity = guarantee === 'split' ? 1 / (opponents + 1) : cfr?.equity ?? estimatePostflopEquity({
     holeCards: iso.canonicalHoleCards, board: iso.canonicalBoard, opponentCount: opponents,
     villainTightness: tightness, tilt,
-    opponentLines: spot.opponentLines, iterations: 220, rng: createDeterministicRng(seed),
+    opponentLines: spot.opponentLines, iterations: equitySamples, rng: createDeterministicRng(seed),
   });
 
   const nutBlocker = blockers.hasNutFlushBlocker || (blockers.hasStraightBlocker && !texture.flushSuit);
@@ -358,7 +360,8 @@ export function postflopStrategy(spot: PostflopSpot) {
     ? facing ? (checkedBeforeBet ? '过牌加注' : '加注') : '下注约 ' + betPct + '% 底池'
     : recommendedAction === 'call' ? '跟注' : recommendedAction === 'fold' ? '弃牌' : '过牌';
   return { mix, equity, guarantee, cfr, pot, bigBlind: spot.bigBlind ?? 1, drawLabel: draws.drawLabel, recommendedAction, recommendedLabel, analysis, suggestion,
-    betPct, bluff, strongMade, strongDraw, weakPair, blockers, texture };
+    betPct, bluff, strongMade, strongDraw, weakPair, blockers, texture,
+    equitySamples, heroLine: spot.heroLine, opponentLines: spot.opponentLines };
 }
 
 export function gradePostflop(strategy: ReturnType<typeof postflopStrategy>, action: GtoActionKey, pct?: number | null, amount?: number): DecisionVerdict {

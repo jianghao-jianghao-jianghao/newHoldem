@@ -224,6 +224,15 @@ export interface ChatMessage {
 
 ---
 
+### GTO 决策与复盘
+
+`POST /api/gto/evaluate` 和 `POST /api/gto/spot-analysis` 接受可选的 `heroLine`、`opponentLines` 和 `activeOpponents`。只传决策前的公开行动，每名仍在局中的对手至多一条。未提供人数时按行动线数量推断，两者都缺省时按单挑处理。教练接口也兼容 `opponents`。显式人数须为 1 至 21 的整数，不能少于行动线数量，两个计数字段须一致。冲突时接口返回 HTTP 400。
+
+- `heroLine.opener` 表示翻前首次加注者的位置。教练响应在已知时返回 `openerPosition`。
+- `depthBB` 表示与仍在局中的最深对手之间的起手有效筹码。`opponentLines[].vsHeroDepthBB` 单独记录与该对手的起手有效筹码。
+- `afterCheck` 按 `flop`、`turn`、`river` 记录同一街过牌后首次面对下注的 `call` 或 `raise`。未发生的行为省略。
+- 复盘证据中的 `equitySamples` 是胜率抽样次数，抽样局面在 `solverMeta.iterations` 显示同一数值。旧复盘可能没有这些字段。
+
 ## 四、关键前端组件 Props 速查
 
 孵化新组件或局部升级以下组件时，保持原有 Props 签名向后兼容：

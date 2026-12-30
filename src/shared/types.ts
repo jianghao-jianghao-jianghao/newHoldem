@@ -160,13 +160,18 @@ export type DecisionVerdict = 'unpriced' | 'optimal' | 'acceptable' | 'inaccurac
 export interface OpponentLine {
   position: import('./gtoPreflopRanges').GtoPosition;
   headsUp?: boolean;
+  /** Starting effective depth against the deepest live opponent, used by range priors. */
   depthBB?: number;
+  /** Starting depth between Hero and this specific opponent. Descriptive only. */
+  vsHeroDepthBB?: number;
   facingBB?: number[];
   opener?: import('./gtoPreflopRanges').GtoPosition;
   flopSize?: number;
   turnSize?: number;
   flopRaised?: boolean;
   turnRaised?: boolean;
+  /** First response to a bet after checking on each street. Descriptive only. */
+  afterCheck?: Partial<Record<'flop' | 'turn' | 'river', 'call' | 'raise'>>;
   preflop: ('open' | 'flat' | 'threeBet' | 'call3' | 'fourBet' | 'call4')[];
   flop?: 'check' | 'call' | 'bet';
   turn?: 'check' | 'call' | 'bet';
@@ -209,6 +214,7 @@ export interface HandReviewDecisionEvidence extends DecisionContext {
   cfr?: RiverSolution;
   actionChips?: number;
   showdownEquity?: number; // Unrounded share of a contested pot, including ties.
+  equitySamples?: number; // Actual sample count, absent for enumeration and CFR.
   guaranteedSplit?: boolean;
   postflopMix?: Record<'raise' | 'check' | 'call' | 'fold', number>;
   preflopMix: { raise: number; call: number; fold: number } | null;

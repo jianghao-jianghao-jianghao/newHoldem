@@ -357,6 +357,7 @@ function preflopWeights(line: OpponentLine): Float64Array {
         : action === 'call4' ? 3 : 2;
       const mix = getGtoPreflopMixForKey({
         handKey, position: line.position, isHeadsUp: !!line.headsUp, canCheck: false,
+        openerPosition: facingRaises > 0 ? line.opener : undefined,
         effectiveStackBB: line.depthBB || 100, facingRaises,
         facingBetBB: line.facingBB?.[i] ?? [1, 2.5, 9, 22][facingRaises],
         coldFacingThreeBet: facingRaises === 2 && i === 0,
@@ -440,6 +441,94 @@ export function comboWeight(board: Card[], line: OpponentLine | undefined, villa
   };
 }
 
+// For independent legal draws, a pot share in [0, 1] has standard error
+// at most 0.5 / sqrt(n). Keep that bound at 1 percentage point here.
+export function weightedThreeWaySamples(opponents: number, lines?: OpponentLine[]): number | undefined {
+  if (opponents !== 2 || lines?.length !== 2 || !lines[0] || !lines[1]) return undefined;
+  const reraised = lines.some(line => line.preflop.some(a =>
+    a === 'threeBet' || a === 'call3' || a === 'fourBet' || a === 'call4'));
+  return reraised ? 2500 : undefined;
+}
+
+// Stable ordering makes seeded estimates independent of seat order. Only
+// include inputs to comboWeight, never player IDs or descriptive replay flags.
+function rangeKey(line: OpponentLine) {
+  return JSON.stringify([line.position, !!line.headsUp, line.opener, line.depthBB, line.preflop, line.facingBB,
+    line.flop, line.flopSize, !!line.flopRaised, line.turn, line.turnSize, !!line.turnRaised]);
+}
+
+function drawCombo(cdf: Float64Array, rng: () => number) {
+  let low = 0;
+  let high = cdf.length - 1;
+  const target = rng() * cdf[high];
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (cdf[mid] <= target) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
+
+/** Each deal contains the runout followed by two disjoint opponent hands. */
+function sampleThreeWayDeals(
+  deck: Int32Array, board: Card[], first: ReturnType<typeof comboWeight>, second: ReturnType<typeof comboWeight>,
+  iterations: number, rng: () => number,
+) {
+  const combos = deck.length * (deck.length - 1) / 2;
+  const left = new Uint8Array(combos);
+  const right = new Uint8Array(combos);
+  const cdf1 = new Float64Array(combos);
+  const cdf2 = new Float64Array(combos);
+  const hand = new Int32Array(7);
+  hand.set(board.map(encodeCardInt), 2);
+  let mass1 = 0, mass2 = 0, index = 0;
+  for (let i = 0; i < deck.length - 1; i++) {
+    hand[0] = deck[i];
+    for (let j = i + 1; j < deck.length; j++) {
+      hand[1] = deck[j];
+      const category = evaluateCardsFast(hand, board.length + 2) >> 20;
+      left[index] = deck[i];
+      right[index] = deck[j];
+      mass1 += first(deck[i], deck[j], category);
+      mass2 += second(deck[i], deck[j], category);
+      cdf1[index] = mass1;
+      cdf2[index++] = mass2;
+    }
+  }
+  if (!(mass1 > 0 && mass2 > 0) || !Number.isFinite(mass1 + mass2)) return undefined;
+
+  const runout = 5 - board.length;
+  const available = new Uint8Array(deck.length);
+  const deals = new Uint8Array(iterations * (runout + 4));
+  let offset = 0;
+  for (let attempt = 0; attempt < iterations * 64; attempt++) {
+    const a = drawCombo(cdf1, rng);
+    const b = drawCombo(cdf2, rng);
+    // Reject BOTH hands on collision. Keeping the first would favor hands
+    // that block the second range and distort the joint weight w1 * w2.
+    const x = left[a], y = right[a], z = left[b], w = right[b];
+    if (x === z || x === w || y === z || y === w) continue;
+    if (runout) {
+      let count = 0;
+      for (const card of deck) {
+        if (card !== x && card !== y && card !== z && card !== w) available[count++] = card;
+      }
+      for (let r = 0; r < runout; r++) {
+        const j = r + Math.floor(rng() * (count - r));
+        deals[offset++] = available[j];
+        available[j] = available[r];
+      }
+    }
+    deals[offset++] = x;
+    deals[offset++] = y;
+    deals[offset++] = z;
+    deals[offset++] = w;
+    if (offset === deals.length) return deals;
+  }
+  // Discard the partial batch and fall back to the original uniform sampler.
+  return undefined;
+}
+
 /**
  * Enumerate heads-up turns and rivers. Sample flops and multiway boards.
  * Supports optional range bias (stronger villain range when facing aggressive bets).
@@ -458,7 +547,9 @@ export function estimatePostflopEquity(params: {
   if (holeCards.length < 2 || board.length < 3) return 0.5;
 
   const opponents = Math.max(1, Math.min(5, params.opponentCount));
-  const iterations = Math.max(40, Math.min(400, params.iterations ?? 160));
+  const histories = params.opponentLines;
+  const weightedSamples = weightedThreeWaySamples(opponents, histories);
+  const iterations = Math.max(40, Math.min(weightedSamples ?? 400, params.iterations ?? weightedSamples ?? 160));
   const villainTightness = Math.max(0, Math.min(0.85, params.villainTightness ?? 0.25));
   const rng = params.rng ?? Math.random;
 
@@ -489,7 +580,6 @@ export function estimatePostflopEquity(params: {
   const neededCards = runoutNeeded + opponents * 2;
   if (remLen < neededCards) return 0.5;
 
-  const histories = params.opponentLines;
   const weights = Array.from({ length: opponents }, (_, o) =>
     comboWeight(board, histories?.[o], villainTightness, opponents === 1 ? params.tilt : undefined));
   const rangeWeight = weights[0];
@@ -551,17 +641,26 @@ export function estimatePostflopEquity(params: {
     return equitySum / totalWeight;
   }
 
+  let deals: Uint8Array | undefined;
+  if (weightedSamples && histories) {
+    const first = rangeKey(histories[0]) > rangeKey(histories[1]) ? 1 : 0;
+    deals = sampleThreeWayDeals(remainingDeck, board, weights[first], weights[1 - first], Math.ceil(iterations), rng);
+  }
+  const cards = deals ?? remainingDeck;
   for (let iter = 0; iter < iterations; iter++) {
-    // Partial Fisher-Yates shuffle for only the cards needed in this rollout
-    for (let k = 0; k < neededCards; k++) {
-      const j = k + Math.floor(rng() * (remLen - k));
-      const tmp = remainingDeck[k];
-      remainingDeck[k] = remainingDeck[j];
-      remainingDeck[j] = tmp;
+    const offset = deals ? iter * neededCards : 0;
+    if (!deals) {
+      // Partial Fisher-Yates shuffle for only the cards needed in this rollout
+      for (let k = 0; k < neededCards; k++) {
+        const j = k + Math.floor(rng() * (remLen - k));
+        const tmp = remainingDeck[k];
+        remainingDeck[k] = remainingDeck[j];
+        remainingDeck[j] = tmp;
+      }
     }
 
     for (let r = 0; r < runoutNeeded; r++) {
-      heroHand[2 + board.length + r] = remainingDeck[r];
+      heroHand[2 + board.length + r] = cards[offset + r];
     }
     const heroScore = evaluateCardsFast(heroHand, 7);
 
@@ -575,8 +674,8 @@ export function estimatePostflopEquity(params: {
     let oppQualityWeight = 1;
 
     for (let o = 0; o < opponents; o++) {
-      const c1 = remainingDeck[runoutNeeded + o * 2];
-      const c2 = remainingDeck[runoutNeeded + o * 2 + 1];
+      const c1 = cards[offset + runoutNeeded + o * 2];
+      const c2 = cards[offset + runoutNeeded + o * 2 + 1];
       oppHand[0] = c1;
       oppHand[1] = c2;
       const oScore = evaluateCardsFast(oppHand, 7);
@@ -585,8 +684,8 @@ export function estimatePostflopEquity(params: {
         bestOppScore = oScore;
       }
 
-      // Weight only what the opponent could hold now, never a future runout.
-      if (villainTightness > 0 || histories?.[o]) {
+      // Direct draws already reflect the range. Only reweight uniform deals.
+      if (!deals && (villainTightness > 0 || histories?.[o])) {
         const cat = (runoutNeeded ? evaluateCardsFast(oppHand, board.length + 2) : oScore) >> 20;
         oppQualityWeight *= weights[o](c1, c2, cat);
       }

@@ -1,5 +1,5 @@
 import { preflopShowdown, PREFLOP_RUNOUTS } from './preflopShowdown';
-import { parseOpponentLines } from './opponentLines';
+import { parseOpponentLines, resolveOpponentCount } from './opponentLines';
 import { cardCode } from '../src/shared/cardNotation';
 import { postflopStrategy, gradePostflop } from './postflopStrategy';
 import { spawn } from 'node:child_process';
@@ -117,6 +117,10 @@ export function validateSpotRequest(
     seen.add(id);
   }
 
+  const activeOpponents = resolveOpponentCount(r.activeOpponents, r.opponentLines);
+  if (activeOpponents == null) {
+    return { ok: false, code: 'INVALID_SPOT_STATE', error: '对手人数无效或与行动线不符' };
+  }
   const bigBlind = Math.max(1, Math.min(100_000, Number(r.bigBlind) || 20));
   const potBeforeChips = Math.max(bigBlind, Math.min(10_000_000, Number(r.potBeforeChips) || bigBlind * 1.5));
   const toCallChips = Math.max(0, Math.min(10_000_000, Number(r.toCallChips) || 0));
@@ -158,7 +162,7 @@ export function validateSpotRequest(
       isHeadsUp: typeof r.isHeadsUp === 'boolean' ? r.isHeadsUp : undefined,
       canRaise: r.canRaise !== false && toCallChips < effectiveStackChips,
       coldFacingThreeBet: r.coldFacingThreeBet === true,
-      activeOpponents: Math.max(1, Math.min(21, Math.floor(Number(r.activeOpponents) || 1))),
+      activeOpponents,
       inPosition: typeof r.inPosition === 'boolean' ? r.inPosition : undefined,
       isDonkSpot: r.isDonkSpot === true,
       checkedBeforeBet: r.checkedBeforeBet === true,
@@ -317,6 +321,7 @@ function synthesizeReportFromSpotRequest(req: GtoSpotAnalysisRequest): HandRevie
     const mix = getGtoPreflopMix({
       holeCards: req.heroHoleCards,
       position: gtoPos,
+      openerPosition: req.heroLine?.opener,
       facingRaises: resolvedFacingRaises,
       facingBetBB: resolvedFacingBetBB,
       effectiveStackBB,
@@ -415,6 +420,7 @@ function synthesizeReportFromSpotRequest(req: GtoSpotAnalysisRequest): HandRevie
               estimatedEquityPct,
               cfr: strategy?.cfr, actionChips: req.heroBetChips,
               showdownEquity: strategy?.equity ?? preflopShare,
+              equitySamples: strategy?.equitySamples,
               guaranteedSplit: strategy?.guarantee === 'split',
               preflopMix,
               postflopMix: strategy?.mix,
@@ -541,7 +547,7 @@ export async function solveGtoSpotServer(
       : headsUpTurn ? 'Server Turn Range Enumeration'
       : headsUpRiver ? 'Server River Range Enumeration' : 'Server Monte Carlo + Range/Nut GTO Engine';
   const exploitabilityPctPot = null;
-  let iterations: number | null = req.street === 'preflop' ? null : headsUpTurn ? 45540 : headsUpRiver ? 990 : 220;
+  let iterations: number | null = headsUpTurn ? 45540 : headsUpRiver ? 990 : decision.evidence.equitySamples ?? null;
   let finalMatrix = baseData.gtoMatrix;
 
   if (req.street === 'preflop' && decision.evidence.showdownEquity != null) {
@@ -555,7 +561,8 @@ export async function solveGtoSpotServer(
     iterations = cfr.iterations;
   }
   const binPath = (options.texasSolverBin ?? process.env.TEXASSOLVER_BIN ?? '').trim();
-  if (!cfr && req.canRaise !== false && binPath && req.street !== 'preflop' && iso.canonicalBoard.length >= 3) {
+  // The external script models only IP vs OOP. It cannot price a multiway pot.
+  if (headsUp && !cfr && req.canRaise !== false && binPath && req.street !== 'preflop' && iso.canonicalBoard.length >= 3) {
     const tsResult = await tryRunTexasSolverBinary({
       binaryPath: binPath,
       potBB,

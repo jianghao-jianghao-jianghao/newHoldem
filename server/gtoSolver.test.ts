@@ -11,6 +11,7 @@ import {
   validateSpotRequest,
 } from './gtoSolver';
 import { SessionOpponentProfiler } from './opponentProfiler';
+import { estimatePostflopEquity } from './gtoRanges';
 import { postflopStrategy, showdownGuarantee } from './postflopStrategy';
 import { generateHandReview } from './handReview';
 import {
@@ -19,7 +20,84 @@ import {
   createTableState,
   startNewHand,
 } from '../src/shared/pokerEngine';
-import type { Card } from '../src/shared/types';
+import type { Card, OpponentLine } from '../src/shared/types';
+
+const aces: Card[] = [{ suit: 'spades', rank: 14 }, { suit: 'hearts', rank: 14 }];
+const flop: Card[] = [{ suit: 'hearts', rank: 10 }, { suit: 'hearts', rank: 9 }, { suit: 'clubs', rank: 4 }];
+
+test('three-way 4-bet river equity tracks the legal joint range regardless of opponent order', () => {
+  const common = { opener: 'UTG', headsUp: false, depthBB: 200, flopSize: 0.33, turnSize: 0.5 } as const;
+  const opponentLines: OpponentLine[] = [
+    { ...common, position: 'UTG', preflop: ['open', 'fourBet'], facingBB: [1, 11], flop: 'bet', turn: 'bet' },
+    { ...common, position: 'CO', preflop: ['flat', 'call4'], facingBB: [2.5, 24], flop: 'call', turn: 'call' },
+  ];
+  const spot = {
+    holeCards: aces,
+    board: [...flop, { suit: 'spades', rank: 2 }, { suit: 'diamonds', rank: 3 }] as Card[],
+    activeOpponents: 2, priorBarrels: 2, pot: 2000, toCall: 1000, raises: 1, canRaise: true,
+    stackBehind: 3000, bigBlind: 20, heroIsPfa: false, opponentLines,
+  };
+  const result = postflopStrategy(spot);
+  // Exhaustive reference: 990 * 903 legal ordered pairs, weighted by w1 * w2, splitting ties.
+  assert.ok(Math.abs(result.equity - 0.2753094) < 0.05, String(result.equity));
+  assert.equal(result.cfr, undefined);
+  assert.equal(postflopStrategy({ ...spot, opponentLines: [...opponentLines].reverse() }).equity, result.equity);
+});
+
+const opener: OpponentLine = { position: 'UTG', opener: 'UTG', depthBB: 100, preflop: ['open', 'call3'], facingBB: [1, 9] };
+const raiser: OpponentLine = { position: 'HJ', opener: 'UTG', depthBB: 100, preflop: ['threeBet'], facingBB: [2.5] };
+const flopSpot = { holeCards: aces, board: flop, villainTightness: .6, iterations: 220 };
+
+test('three-way 3-bet turn keeps QQ near its reference call frequency against half pot', () => {
+  // UTG checks, HJ bets 188 into 570, BTN and UTG call. HJ bets again after a check.
+  const result = postflopStrategy({
+    holeCards: [{ suit: 'spades', rank: 12 }, { suit: 'hearts', rank: 12 }],
+    board: [...flop, { suit: 'spades', rank: 2 }], activeOpponents: 2,
+    opponentLines: [{ ...opener, flop: 'call', flopSize: 188 / 946 }, { ...raiser, flop: 'bet', flopSize: 188 / 570 }],
+    pot: 1701, toCall: 567, stackBehind: 1632, bigBlind: 20, raises: 1, priorBarrels: 1,
+    heroIsPfa: false, inPosition: true, canRaise: true,
+  });
+  // Exhausting legal river cards and disjoint opponent hands gives 39.72% equity and a 94% call.
+  assert.ok(Math.abs(result.equity - .397203924) < .02, String(result.equity));
+  assert.ok(Math.abs(result.mix.call - 94) <= 14);
+});
+
+function flopEquity(opponentLines?: OpponentLine[], seed = 1) {
+  const rng = () => ((seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296);
+  return estimatePostflopEquity({ ...flopSpot, opponentCount: opponentLines?.length ?? 2, opponentLines, rng });
+}
+
+test('three-way 3-bet draws use flop weights before the runout and ignore descriptive metadata', () => {
+  let squaredError = 0;
+  for (let seed = 1; seed <= 32; seed++) {
+    const equity = flopEquity([opener, raiser], seed);
+    assert.equal(flopEquity([raiser, { ...opener, vsHeroDepthBB: 70, afterCheck: { flop: 'call' } }], seed), equity);
+    // All legal turn/river pairs and disjoint private hands under the fixed flop priors.
+    squaredError += (equity - 0.538374342) ** 2;
+  }
+  assert.ok(Math.sqrt(squaredError / 32) < .05);
+});
+
+test('permanent card collisions terminate with a complete uniform fallback', () => {
+  let draws = 0;
+  const equity = estimatePostflopEquity({ ...flopSpot, opponentCount: 2, opponentLines: [opener, raiser],
+    iterations: 40, rng: () => {
+      assert.ok(++draws < 6000);
+      return 0;
+    } });
+  assert.ok(draws > 40 * 6);
+  assert.equal(equity, 1);
+});
+
+test('seeded equity outside three-way reraised pots matches the original sampler', () => {
+  const controls: [OpponentLine[] | undefined, number][] = [
+    [[raiser], 0.768589935053113],
+    [[opener, raiser, opener], 0.2752381078195878],
+    [[{ ...opener, preflop: ['open'], facingBB: [1] }, { ...raiser, preflop: ['flat'] }], 0.2748676367221514],
+    [undefined, 0.5653004109459119],
+  ];
+  for (const [lines, reference] of controls) assert.ok(Math.abs(flopEquity(lines) - reference) < 1e-10);
+});
 
 test('canonicalizeSuitIsomorphism maps isomorphic boards (AsKs7d vs AhKh7c) to identical canonical keys', () => {
   const boardA: Card[] = [

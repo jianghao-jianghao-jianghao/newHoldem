@@ -1,4 +1,5 @@
 import { postflopStrategy } from './postflopStrategy';
+import { parseOpponentLines, resolveOpponentCount } from './opponentLines';
 import type { Card, DecisionContext, Rank, Suit } from '../src/shared/types';
 import {
   computeGeometricBetFraction,
@@ -40,6 +41,7 @@ export interface GtoCoachReport {
   street: 'preflop' | 'flop' | 'turn' | 'river';
   canonicalHand: string;
   position: GtoPosition;
+  openerPosition?: GtoPosition;
   effectiveStackBB: number;
   potOdds: number;
   mdf: number;
@@ -104,6 +106,8 @@ export function evaluateGtoSpot(
   const communityCards = allCards.slice(2);
   const position: GtoPosition =
     raw.position && VALID_POSITIONS.has(raw.position) ? raw.position : 'BTN';
+  const opener = raw.heroLine?.opener;
+  const openerPosition = opener && VALID_POSITIONS.has(opener) ? opener : undefined;
   const bigBlind = Math.max(1, Math.min(100_000, Number(raw.bigBlind) || 20));
   const pot = Math.max(bigBlind, Math.min(10_000_000, Number(raw.pot) || bigBlind * 1.5));
   const toCall = Math.max(0, Math.min(10_000_000, Number(raw.toCall) || 0));
@@ -111,7 +115,9 @@ export function evaluateGtoSpot(
     bigBlind,
     Math.min(10_000_000, Number(raw.effectiveStack) || bigBlind * 100)
   );
-  const opponents = Math.max(1, Math.min(5, Math.floor(Number(raw.opponents) || 1)));
+  const count = resolveOpponentCount(raw.activeOpponents, raw.opponentLines, raw.opponents);
+  if (count == null) return { ok: false, error: '对手人数无效或与行动线不符' };
+  const opponents = Math.min(5, count);
   const facingRaises = Math.max(0, Math.min(5, Math.floor(Number(raw.facingRaises) || (toCall > bigBlind ? 1 : 0))));
 
   const canonicalHand = toCanonicalHandKey(holeCards);
@@ -128,6 +134,7 @@ export function evaluateGtoSpot(
     const mix = getGtoPreflopMix({
       holeCards,
       position,
+      openerPosition,
       facingRaises,
       facingBetBB: (toCall + bigBlind) / bigBlind,
       effectiveStackBB,
@@ -167,6 +174,7 @@ export function evaluateGtoSpot(
       street: 'preflop',
       canonicalHand,
       position,
+      openerPosition,
       effectiveStackBB,
       potOdds,
       mdf,
@@ -188,6 +196,7 @@ export function evaluateGtoSpot(
   const streetsRemaining = street === 'flop' ? 3 : street === 'turn' ? 2 : 1;
   const strategy = postflopStrategy({
     holeCards, board: communityCards, bigBlind, pot, toCall, raises: facingRaises,
+    opponentLines: opponents > 1 ? parseOpponentLines(raw.opponentLines, street) : undefined,
     heroIsPfa: raw.heroIsPfa === true, activeOpponents: opponents, stackBehind: effectiveStack,
     canRaise: raw.canRaise !== false, checkedBeforeBet: raw.checkedBeforeBet === true,
     inPosition: raw.inPosition ?? position === 'BTN', isDonkSpot: raw.isDonkSpot === true,
@@ -210,6 +219,7 @@ export function evaluateGtoSpot(
     street,
     canonicalHand,
     position,
+    openerPosition,
     effectiveStackBB,
     potOdds,
     mdf,
@@ -288,6 +298,7 @@ export async function evaluateGtoSpotWithCoach(
               street: base.street,
               hand: base.canonicalHand,
               position: base.position,
+              openerPosition: base.openerPosition,
               effectiveStackBB: base.effectiveStackBB,
               potOdds: base.potOdds,
               equity: base.equity,

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
 import test from 'node:test';
 import { addPlayerToTable, applyPlayerAction, createDeck, createTableState, startNewHand } from '../src/shared/pokerEngine';
 import { evaluateBestHand } from '../src/shared/handEvaluator';
@@ -10,7 +11,8 @@ import { chooseBotActionWithAiEnhancement, legalAction } from './botAiAdvisor';
 import { localTask, runLocal } from './localDecision';
 import { runWorker } from './decisionPool';
 import { generateHandReview } from './handReview';
-import { solveGtoSpotServer } from './gtoSolver';
+import { solveGtoSpotServer, validateSpotRequest } from './gtoSolver';
+import { evaluateGtoSpot } from './gtoCoach';
 import { encodeCardInt, evaluateCardsFast } from './gtoRanges';
 
 function makeFlop() {
@@ -28,6 +30,160 @@ function makeTurn() {
   assert.ok(applyPlayerAction(t,'left',{type:'check'}).ok);
   return t;
 }
+
+function makeThreeWayTurn(utgChips = 1400) {
+  const table = createTableState('three-way', 10, 20, 2000);
+  [2000, 2000, 2000, utgChips, 2400, 2000].forEach((chips, i) =>
+    addPlayerToTable(table, { id: 'seat-' + i, name: '苏砚', isBot: true, chips }));
+  assert.ok(startNewHand(table, () => 0.4, 1000).ok);
+  const act = (...moves: (number | 'check' | 'call' | 'fold')[]) => {
+    for (const move of moves) {
+      const result = applyPlayerAction(table, table.currentTurnPlayerId!,
+        typeof move === 'number' ? { type: 'raise', amount: move } : { type: move });
+      assert.ok(result.ok, `Unable to play ${move} on ${table.phase}`);
+    }
+  };
+  act(50, 180, 'fold', 'call', 'fold', 'fold', 'call');
+  act('check', 190, 'call', 'call', 'check');
+  assert.equal(table.phase, 'turn');
+  assert.equal(table.currentTurnPlayerId, 'seat-4');
+  return { table, act };
+}
+
+test('three-way 3-bet stays local and shares one equity and mix with the replay, API and coach', async t => {
+  const { table, act } = makeThreeWayTurn();
+  const botId = table.currentTurnPlayerId!;
+  const job = localTask(table, botId, .1);
+  const local = runLocal(job);
+  assert.ok(local.strategy && !local.strategy.cfr);
+  assert.deepEqual(await runWorker(job, performance.now() + 4300), local);
+  const calls = t.mock.method(globalThis, 'fetch', async () => { throw new Error('unexpected model request'); });
+  const ai = await chooseBotActionWithAiEnhancement({
+    state: table, botId, worker: true, enableLlm: true, deepseekApiKey: 'unit', mode: 'balanced', rng: () => .1,
+  });
+  assert.equal(calls.mock.callCount(), 0);
+  assert.deepEqual(ai.action, local.action);
+
+  // The button folds later. Its range must still be present at the first turn decision.
+  act(200, 'fold', 480, 'call', 'check', 'check');
+  const report = generateHandReview({ record: table.handHistory[0], heroId: botId })!;
+  const decision = report.streets.find(s => s.street === 'turn')!.heroDecisions[0];
+  const ev = decision.evidence;
+  assert.equal(ev.activeOpponents, 2);
+  assert.equal(ev.heroLine?.opener, 'UTG');
+  assert.equal(ev.heroLine?.depthBB, 100);
+  assert.deepEqual(ev.opponentLines?.map(l => [l.position, l.vsHeroDepthBB]).sort(),
+    [['BTN', 100], ['UTG', 70]]);
+  assert.deepEqual(local.strategy.heroLine, ev.heroLine);
+  assert.deepEqual(local.strategy.opponentLines, ev.opponentLines);
+  assert.equal(ev.showdownEquity, local.strategy.equity);
+  assert.deepEqual(ev.postflopMix, local.strategy.mix);
+  const req = buildSpotAnalysisRequestPayload(report, decision);
+  const parsed = validateSpotRequest(req);
+  assert.ok(parsed.ok);
+  assert.equal(parsed.req.opponentLines!.find(l => l.position === 'UTG')!.vsHeroDepthBB, 70);
+  const binary = t.mock.method(fs, 'access', async () => { throw new Error('unexpected heads-up solver probe'); });
+  const server = await solveGtoSpotServer(req, { texasSolverBin: 'heads-up-only' });
+  assert.equal(binary.mock.callCount(), 0);
+  assert.ok(server.ok);
+  const workbench = buildGtoSpotWorkbench({ report, decision });
+  assert.equal(workbench.solverMeta.iterations, 2500);
+  assert.equal(server.data.solverMeta.iterations, workbench.solverMeta.iterations);
+  assert.deepEqual(server.data.actionOptions.map(a => [a.id, a.gtoFreqPct]),
+    workbench.actionOptions.map(a => [a.id, a.gtoFreqPct]));
+  const coach = evaluateGtoSpot({ ...ev, holeCards: req.heroHoleCards, communityCards: req.communityCards,
+    effectiveStack: req.effectiveStackChips, bigBlind: req.bigBlind });
+  assert.ok(coach.ok);
+  assert.equal(coach.equity, Number(local.strategy.equity.toFixed(4)));
+});
+
+test('review and coach infer live opponents from public lines and reject contradictory counts', () => {
+  const { table, act } = makeThreeWayTurn();
+  act('check', 'check', 'check', 'check', 'check');
+  const report = generateHandReview({ record: table.handHistory[0], heroId: 'seat-4' })!;
+  const decision = report.streets.find(s => s.street === 'turn')!.heroDecisions[0];
+  const req = buildSpotAnalysisRequestPayload(report, decision);
+  const parsed = validateSpotRequest({ ...req, activeOpponents: undefined });
+  assert.ok(parsed.ok);
+  assert.equal(parsed.req.activeOpponents, 2);
+  assert.equal(validateSpotRequest({ ...req, activeOpponents: 1 }).ok, false);
+  const coach = { holeCards: req.heroHoleCards, communityCards: req.communityCards, opponentLines: req.opponentLines };
+  assert.deepEqual(evaluateGtoSpot(coach), evaluateGtoSpot({ ...coach, opponents: 2 }));
+  assert.equal(evaluateGtoSpot({ ...coach, opponents: 1 }).ok, false);
+  assert.equal(evaluateGtoSpot({ ...coach, activeOpponents: 2, opponents: 1 }).ok, false);
+});
+
+test('calling all-in below the nominal blind does not make a short stack the opener', () => {
+  const table = createTableState('short-bb', 10, 20, 2000);
+  [2000, 2000, 5, 15].forEach((chips, i) =>
+    addPlayerToTable(table, { id: 'p' + i, name: '苏砚', isBot: true, chips }));
+  assert.ok(startNewHand(table, () => .4, 1000).ok);
+  assert.ok(applyPlayerAction(table, 'p3', { type: 'call' }).ok);
+  assert.ok(applyPlayerAction(table, 'p0', { type: 'raise', amount: 60 }).ok);
+  assert.ok(applyPlayerAction(table, 'p1', { type: 'fold' }).ok);
+  const record = table.handHistory[0];
+  const opener = generateHandReview({ record, heroId: 'p0' })!.streets[0].heroDecisions[0].evidence;
+  assert.equal(opener.facingRaises, 0);
+  assert.equal(opener.heroLine?.opener, undefined);
+  const smallBlind = generateHandReview({ record, heroId: 'p1' })!.streets[0].heroDecisions[0].evidence;
+  assert.equal(smallBlind.heroLine?.opener, 'BTN');
+});
+
+test('public check responses follow the actor and street, including when three players become two', () => {
+  const { table, act } = makeThreeWayTurn();
+  const heroId = table.currentTurnPlayerId!;
+  act(200, 'fold', 480, 'call', 'check', 'check');
+  const report = generateHandReview({ record: table.handHistory[0], heroId })!;
+  const [before, facingRaise] = report.streets.find(s => s.street === 'turn')!.heroDecisions;
+  const opener = before.evidence.opponentLines!.find(l => l.position === 'UTG')!;
+  assert.deepEqual(opener.afterCheck, { flop: 'call' });
+  assert.equal(before.evidence.opponentLines!.find(l => l.position === 'BTN')!.afterCheck, undefined);
+  assert.equal(facingRaise.evidence.activeOpponents, 1);
+  assert.equal(facingRaise.evidence.heroLine?.depthBB, 70);
+  assert.deepEqual(facingRaise.evidence.opponentLines![0].afterCheck, { flop: 'call', turn: 'raise' });
+  const req = buildSpotAnalysisRequestPayload(report, facingRaise);
+  const parsed = validateSpotRequest({ ...req, opponentLines: [{ ...req.opponentLines![0],
+    afterCheck: { flop: 'call', turn: 'raise', river: 'call', other: 'invalid' } }] });
+  assert.ok(parsed.ok);
+  assert.deepEqual(parsed.req.opponentLines![0].afterCheck, { flop: 'call', turn: 'raise' });
+});
+
+test('the preflop coach carries the original opener and depth without retuning the blueprint', () => {
+  const { table, act } = makeThreeWayTurn();
+  act('check', 'check', 'check', 'check', 'check');
+  const report = generateHandReview({ record: table.handHistory[0], heroId: 'seat-0' })!;
+  const decision = report.streets.find(s => s.street === 'preflop')!.heroDecisions[0];
+  const req = buildSpotAnalysisRequestPayload(report, decision);
+  const input = { holeCards: req.heroHoleCards, bigBlind: req.bigBlind, effectiveStack: req.effectiveStackChips,
+    activeOpponents: req.activeOpponents, facingRaises: req.facingRaises, toCall: req.toCallChips, pot: req.potBeforeChips };
+  const coach = evaluateGtoSpot({ ...input, heroLine: req.heroLine });
+  const original = evaluateGtoSpot(input);
+  assert.ok(coach.ok && original.ok);
+  assert.equal(coach.openerPosition, 'UTG');
+  assert.equal(coach.effectiveStackBB, 100);
+  assert.deepEqual(coach.preflopMix, original.preflopMix);
+});
+
+test('a short all-in call and a check-raise followed by a call keep different public histories', () => {
+  const short = makeThreeWayTurn(470);
+  short.act(200, 'call', 'call', 'check', 'check');
+  const deep = makeThreeWayTurn();
+  deep.act(180, 'fold', 440, 760, 'call', 'check', 'check');
+  for (const { table } of [short, deep]) {
+    const record = table.handHistory[0];
+    const report = generateHandReview({ record, heroId: 'seat-4' })!;
+    const ev = report.streets.find(s => s.street === 'river')!.heroDecisions[0].evidence;
+    const utg = ev.opponentLines!.find(l => l.position === 'UTG')!;
+    assert.equal(utg.turn, 'call');
+    assert.equal(ev.heroLine?.afterCheck, undefined);
+    if (table === short.table) {
+      assert.ok(record.actions.some(a => a.street === 'turn' && a.actionType === 'allin' && a.amountAdded === 100));
+      assert.equal(utg.afterCheck?.turn, 'call');
+    } else {
+      assert.equal(utg.afterCheck?.turn, 'raise');
+    }
+  }
+});
 
 test('5 to 7 card evaluator matches independent best-of-five scoring', () => {
   let n = 871;

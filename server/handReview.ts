@@ -238,6 +238,7 @@ export function generateHandReview(params: GenerateHandReviewParams): HandReview
   if (!heroSnap) return null;
 
   const bb = Math.max(1, record.bigBlind || 20);
+  const startingChips = new Map(record.players.map(p => [p.id, p.chipsAfter - p.netChange]));
   const positionMap = resolveSeatPositions({
     players: record.players,
     dealerSeatIndex: record.dealerSeatIndex,
@@ -328,9 +329,9 @@ export function generateHandReview(params: GenerateHandReviewParams): HandReview
 
       const past = record.actions?.slice(0, pt.step - 1) ?? [];
       const folded = new Set(past.filter(a => a.actionType === 'fold').map(a => a.playerId));
-      const depth = Math.min(heroSnap.chipsAfter - heroSnap.netChange, Math.max(bb, ...record.players
-        .filter(p => p.id !== heroId && !folded.has(p.id)).map(p => p.chipsAfter - p.netChange)));
-      const lines = opponentLines(positionMap, heroId, past, pt.street, bb, depth / bb);
+      const depth = Math.min(startingChips.get(heroId)!, Math.max(bb, ...record.players
+        .filter(p => p.id !== heroId && !folded.has(p.id)).map(p => startingChips.get(p.id)!)));
+      const lines = opponentLines(positionMap, heroId, past, pt.street, bb, depth / bb, startingChips);
       let decision: HandReviewHeroDecision;
 
       if (pt.street === 'preflop') {
@@ -340,6 +341,7 @@ export function generateHandReview(params: GenerateHandReviewParams): HandReview
           ? preflopShowdown(heroHoleCards, lines.opponentLines[0], facingBetBB) : undefined;
         const mix = getGtoPreflopMix({
           ...context,
+          openerPosition: lines.heroLine?.opener,
           potOddsPct: Number((potOdds * 100).toFixed(1)),
           holeCards: heroHoleCards,
           position: heroPosition,
@@ -497,7 +499,7 @@ export function generateHandReview(params: GenerateHandReviewParams): HandReview
             ...context, ...lines, actionChips: pt.amountAdded, cfr: strategy.cfr, effectiveStackChips: heroStackNow, potBefore, toCall: toCallBefore,
             potOddsPct: Number((potOdds * 100).toFixed(1)),
             mdfPct: Number((mdf * 100).toFixed(1)),
-            showdownEquity: strategy.equity, guaranteedSplit: strategy.guarantee === 'split',
+            showdownEquity: strategy.equity, equitySamples: strategy.equitySamples, guaranteedSplit: strategy.guarantee === 'split',
             estimatedEquityPct, preflopMix: null, postflopMix: strategy.mix, betToPotPct, spr,
             facingRaises: streetRaises,
             facingBetBB: Number((streetCurrentBet / bb).toFixed(1)),

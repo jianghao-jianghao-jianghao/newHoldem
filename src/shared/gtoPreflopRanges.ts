@@ -246,6 +246,8 @@ const NASH_CALL_SHOVE_12BB = parseRangeSpec(
  * 169-hand key ('AA', 'AKs', '72o', etc.).
  */
 interface PreflopSpot {
+  /** First raiser, even after a re-raise. Context only, no blueprint adjustment. */
+  openerPosition?: GtoPosition;
   coldFacingThreeBet?: boolean;
   potOddsPct?: number;
   activeOpponents?: number;

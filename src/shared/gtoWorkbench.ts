@@ -1137,6 +1137,7 @@ export function buildCanonical169Matrix(params: BuildMatrixParams): RangeMatrixC
         const mix = getGtoPreflopMixForKey({
           handKey: hand,
           position: gtoPos,
+          openerPosition: params.heroLine?.opener,
           facingRaises: preflopFacingRaises,
           facingBetBB: preflopFacingBetBB,
           effectiveStackBB,
@@ -1845,7 +1846,7 @@ export function buildGtoSpotWorkbench(params: BuildGtoWorkbenchParams): GtoSpotW
       exploitabilityPctPot: null,
       runouts: cfr?.runouts, buckets: cfr?.buckets,
       localGapPctPot: cfr?.gapPctPot,
-      iterations: cfr?.iterations ?? null,
+      iterations: cfr?.iterations ?? decision.evidence.equitySamples ?? null,
       solveTimeMs: null,
       cacheHit: false,
       canonicalBoardKey: boardKey,
