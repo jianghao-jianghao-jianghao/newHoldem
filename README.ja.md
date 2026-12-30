@@ -364,6 +364,21 @@ npm run dev</pre>
 
 <p align="center"><img src="docs/media/divider.svg" alt="" width="76%" /></p>
 
+## 謝辞
+
+<p align="center">
+  <a href="https://github.com/JayHome137"><img src="https://avatars.githubusercontent.com/u/125954077?s=112&amp;v=4" width="56" height="56" alt="@JayHome137" title="@JayHome137" /></a>
+  <a href="https://github.com/cwong1801"><img src="https://avatars.githubusercontent.com/u/360066855?s=112&amp;v=4" width="56" height="56" alt="@cwong1801" title="@cwong1801" /></a>
+  <a href="https://github.com/reckless129"><img src="https://avatars.githubusercontent.com/u/92711907?s=112&amp;v=4" width="56" height="56" alt="@reckless129" title="@reckless129" /></a>
+  <a href="https://github.com/Paul4884"><img src="https://avatars.githubusercontent.com/u/203624809?s=112&amp;v=4" width="56" height="56" alt="@Paul4884" title="@Paul4884" /></a>
+  <a href="https://github.com/atxinsky"><img src="https://avatars.githubusercontent.com/u/31229843?s=112&amp;v=4" width="56" height="56" alt="@atxinsky" title="@atxinsky" /></a>
+  <a href="https://github.com/Superpengdev"><img src="https://avatars.githubusercontent.com/u/365180812?s=112&amp;v=4" width="56" height="56" alt="@Superpengdev" title="@Superpengdev" /></a>
+  <a href="https://github.com/snuffpic"><img src="https://avatars.githubusercontent.com/u/114716890?s=112&amp;v=4" width="56" height="56" alt="@snuffpic" title="@snuffpic" /></a>
+  <a href="https://github.com/Drun1baby"><img src="https://avatars.githubusercontent.com/u/75228348?s=112&amp;v=4" width="56" height="56" alt="@Drun1baby" title="@Drun1baby" /></a>
+</p>
+
+<p align="center"><img src="docs/media/divider.svg" alt="" width="76%" /></p>
+
 ## コンプライアンス
 
 本プロジェクトは [PolyForm Noncommercial License 1.0.0](LICENSE)（**非商用利用に限る**）のもと、ソフトウェア工学の学習、ゲーム理論の研究、友人や家族との無料の娯楽を目的として提供されています。すべてのチップとポイントは金銭的価値のない仮想の練習用数値であり、決済、入金、出金、レーキ（手数料の徴収）機能は一切含まれません。**営利目的の利用、賭博、その他の違法な利用は固く禁止**されており、違反するデプロイや利用の責任は行為者自身が負います。

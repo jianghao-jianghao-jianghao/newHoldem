@@ -364,6 +364,21 @@ npm run dev</pre>
 
 <p align="center"><img src="docs/media/divider.svg" alt="" width="76%" /></p>
 
+## 鳴謝
+
+<p align="center">
+  <a href="https://github.com/JayHome137"><img src="https://avatars.githubusercontent.com/u/125954077?s=112&amp;v=4" width="56" height="56" alt="@JayHome137" title="@JayHome137" /></a>
+  <a href="https://github.com/cwong1801"><img src="https://avatars.githubusercontent.com/u/360066855?s=112&amp;v=4" width="56" height="56" alt="@cwong1801" title="@cwong1801" /></a>
+  <a href="https://github.com/reckless129"><img src="https://avatars.githubusercontent.com/u/92711907?s=112&amp;v=4" width="56" height="56" alt="@reckless129" title="@reckless129" /></a>
+  <a href="https://github.com/Paul4884"><img src="https://avatars.githubusercontent.com/u/203624809?s=112&amp;v=4" width="56" height="56" alt="@Paul4884" title="@Paul4884" /></a>
+  <a href="https://github.com/atxinsky"><img src="https://avatars.githubusercontent.com/u/31229843?s=112&amp;v=4" width="56" height="56" alt="@atxinsky" title="@atxinsky" /></a>
+  <a href="https://github.com/Superpengdev"><img src="https://avatars.githubusercontent.com/u/365180812?s=112&amp;v=4" width="56" height="56" alt="@Superpengdev" title="@Superpengdev" /></a>
+  <a href="https://github.com/snuffpic"><img src="https://avatars.githubusercontent.com/u/114716890?s=112&amp;v=4" width="56" height="56" alt="@snuffpic" title="@snuffpic" /></a>
+  <a href="https://github.com/Drun1baby"><img src="https://avatars.githubusercontent.com/u/75228348?s=112&amp;v=4" width="56" height="56" alt="@Drun1baby" title="@Drun1baby" /></a>
+</p>
+
+<p align="center"><img src="docs/media/divider.svg" alt="" width="76%" /></p>
+
 ## 合規聲明
 
 本專案採用 [PolyForm Noncommercial License 1.0.0](LICENSE)（**僅限非商業用途**），專為軟體工程學習、博弈演算法研究與親友免費娛樂打造。所有籌碼與積分皆為不具貨幣價值的虛擬演練數值，不含任何支付、儲值、提領或抽水管道；**嚴禁用於任何商業營利、賭博或違法用途**，違規部署與使用的後果由行為人自行承擔。
